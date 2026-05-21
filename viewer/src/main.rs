@@ -57,6 +57,7 @@ struct Config {
     mini_bg: egui::Color32,
     mini_bar: egui::Color32,
     mini_text: egui::Color32,
+    mini_track: egui::Color32,
 }
 
 impl Default for Config {
@@ -72,6 +73,7 @@ impl Default for Config {
             mini_bg: BG,
             mini_bar: ACCENT,
             mini_text: BRIGHT,
+            mini_track: TRACK,
         }
     }
 }
@@ -112,6 +114,7 @@ fn load_config() -> Config {
                     "mini_bg" => if let Some(col) = parse_hex(&v) { c.mini_bg = col },
                     "mini_bar" => if let Some(col) = parse_hex(&v) { c.mini_bar = col },
                     "mini_text" => if let Some(col) = parse_hex(&v) { c.mini_text = col },
+                    "mini_track" => if let Some(col) = parse_hex(&v) { c.mini_track = col },
                     _ => {}
                 }
             }
@@ -137,7 +140,8 @@ fn save_config(c: &Config) -> std::io::Result<()> {
          extra_when_no_usage={}\n\
          mini_bg={}\n\
          mini_bar={}\n\
-         mini_text={}\n",
+         mini_text={}\n\
+         mini_track={}\n",
         c.port,
         c.out,
         c.target_url,
@@ -147,7 +151,8 @@ fn save_config(c: &Config) -> std::io::Result<()> {
         c.extra_when_no_usage,
         to_hex(c.mini_bg),
         to_hex(c.mini_bar),
-        to_hex(c.mini_text)
+        to_hex(c.mini_text),
+        to_hex(c.mini_track)
     );
     fs::write(p, body)
 }
@@ -315,7 +320,7 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter) {
 }
 
 /// One mini-mode div: top line = label + bar + value, secondary line = reset.
-fn mini_meter(ui: &mut egui::Ui, m: &Meter, text_c: egui::Color32, bar_c: egui::Color32) {
+fn mini_meter(ui: &mut egui::Ui, m: &Meter, text_c: egui::Color32, bar_c: egui::Color32, track_c: egui::Color32) {
     let sec = text_c.gamma_multiply(0.6);
     let val = if m.kind.as_deref() == Some("money") {
         match (m.curr, m.max) {
@@ -325,14 +330,21 @@ fn mini_meter(ui: &mut egui::Ui, m: &Meter, text_c: egui::Color32, bar_c: egui::
     } else {
         m.percent.map(|p| format!("{:.0}%", p)).unwrap_or_default()
     };
+    // Secondary line: percent meters show their reset; money meters show % used,
+    // so a money-only mini still has a balanced two-line div.
+    let secondary = if m.kind.as_deref() == Some("money") {
+        m.percent.map(|p| format!("{:.0}% used", p))
+    } else {
+        m.resets_at.as_deref().and_then(resets_compact)
+    };
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(short_label(m)).color(sec).size(11.0));
-            usage_bar_c(ui, 44.0, frac_of(m), bar_c, TRACK);
+            usage_bar_c(ui, 52.0, frac_of(m), bar_c, track_c);
             ui.label(egui::RichText::new(val).color(text_c).size(11.0));
         });
-        if let Some(rs) = m.resets_at.as_deref().and_then(resets_compact) {
-            ui.label(egui::RichText::new(rs).color(sec).size(9.5));
+        if let Some(s) = secondary {
+            ui.label(egui::RichText::new(s).color(sec).size(9.5));
         }
     });
 }
@@ -428,10 +440,13 @@ impl UsageApp {
         if self.mini {
             ctx.send_viewport_cmd(V::Decorations(false));
             ctx.send_viewport_cmd(V::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-            ctx.send_viewport_cmd(V::InnerSize(egui::vec2(560.0, 58.0)));
+            // Drop the min first, or the strip can't shrink below the normal min height.
+            ctx.send_viewport_cmd(V::MinInnerSize(egui::vec2(200.0, 28.0)));
+            ctx.send_viewport_cmd(V::InnerSize(egui::vec2(560.0, 44.0)));
         } else {
             ctx.send_viewport_cmd(V::Decorations(true));
             ctx.send_viewport_cmd(V::WindowLevel(egui::WindowLevel::Normal));
+            ctx.send_viewport_cmd(V::MinInnerSize(egui::vec2(360.0, 120.0)));
             ctx.send_viewport_cmd(V::InnerSize(egui::vec2(520.0, 340.0)));
         }
     }
@@ -447,7 +462,7 @@ impl eframe::App for UsageApp {
             self.applied_mini = Some(self.mini);
         }
 
-        let margin = if self.mini { 6.0 } else { 20.0 };
+        let margin = if self.mini { 4.0 } else { 20.0 };
         let fill = if self.mini { self.config.mini_bg } else { BG };
         let frame = egui::Frame::central_panel(&ctx.style()).fill(fill).inner_margin(margin);
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
@@ -479,8 +494,11 @@ impl UsageApp {
         let display = self.display_meters(&r);
         let text_c = self.config.mini_text;
         let bar_c = self.config.mini_bar;
+        let track_c = self.config.mini_track;
         let sec = text_c.gamma_multiply(0.6);
-        ui.horizontal_centered(|ui| {
+        ui.horizontal(|ui| {
+            // Never wrap in the strip — labels extend on one line instead.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.spacing_mut().item_spacing.x = 10.0;
             if display.is_empty() {
                 ui.label(egui::RichText::new("no usage data").color(sec).size(11.0));
@@ -489,7 +507,7 @@ impl UsageApp {
                 if i > 0 {
                     ui.separator(); // vertical bar between divs
                 }
-                mini_meter(ui, m, text_c, bar_c);
+                mini_meter(ui, m, text_c, bar_c, track_c);
             }
             // info div: when it was last checked
             if let Some(ts) = &r.ts {
@@ -598,12 +616,20 @@ impl UsageApp {
                 }
                 ui.add_space(6.0);
 
+                ui.label(egui::RichText::new("mini mode colors").color(FAINT).size(11.0));
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("mini colors:").color(FAINT).size(11.0));
                     let mut changed = false;
-                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bg).on_hover_text("background").changed();
-                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bar).on_hover_text("bar").changed();
-                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_text).on_hover_text("text").changed();
+                    ui.label(egui::RichText::new("bg").color(FAINT).size(11.0));
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bg).changed();
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("bar").color(FAINT).size(11.0));
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bar).changed();
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("text").color(FAINT).size(11.0));
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_text).changed();
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("track").color(FAINT).size(11.0));
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_track).changed();
                     if changed {
                         let _ = save_config(&self.config);
                     }
