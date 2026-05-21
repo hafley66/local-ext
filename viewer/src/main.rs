@@ -54,6 +54,9 @@ struct Config {
     interval_minutes: String,
     extra_when_usage: bool,    // show the money meter when percent meters are present
     extra_when_no_usage: bool, // show the money meter when no percent meters are detected
+    mini_bg: egui::Color32,
+    mini_bar: egui::Color32,
+    mini_text: egui::Color32,
 }
 
 impl Default for Config {
@@ -66,8 +69,26 @@ impl Default for Config {
             interval_minutes: "1".into(),
             extra_when_usage: true,
             extra_when_no_usage: true,
+            mini_bg: BG,
+            mini_bar: ACCENT,
+            mini_text: BRIGHT,
         }
     }
+}
+
+fn parse_hex(s: &str) -> Option<egui::Color32> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some(egui::Color32::from_rgb(r, g, b))
+}
+
+fn to_hex(c: egui::Color32) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
 }
 
 fn load_config() -> Config {
@@ -88,6 +109,9 @@ fn load_config() -> Config {
                     "interval_minutes" => c.interval_minutes = v,
                     "extra_when_usage" => c.extra_when_usage = v.eq_ignore_ascii_case("true"),
                     "extra_when_no_usage" => c.extra_when_no_usage = v.eq_ignore_ascii_case("true"),
+                    "mini_bg" => if let Some(col) = parse_hex(&v) { c.mini_bg = col },
+                    "mini_bar" => if let Some(col) = parse_hex(&v) { c.mini_bar = col },
+                    "mini_text" => if let Some(col) = parse_hex(&v) { c.mini_text = col },
                     _ => {}
                 }
             }
@@ -110,8 +134,20 @@ fn save_config(c: &Config) -> std::io::Result<()> {
          server_url={}\n\
          interval_minutes={}\n\
          extra_when_usage={}\n\
-         extra_when_no_usage={}\n",
-        c.port, c.out, c.target_url, c.server_url, c.interval_minutes, c.extra_when_usage, c.extra_when_no_usage
+         extra_when_no_usage={}\n\
+         mini_bg={}\n\
+         mini_bar={}\n\
+         mini_text={}\n",
+        c.port,
+        c.out,
+        c.target_url,
+        c.server_url,
+        c.interval_minutes,
+        c.extra_when_usage,
+        c.extra_when_no_usage,
+        to_hex(c.mini_bg),
+        to_hex(c.mini_bar),
+        to_hex(c.mini_text)
     );
     fs::write(p, body)
 }
@@ -179,6 +215,21 @@ fn ago(ts: &str) -> String {
     }
 }
 
+/// Compact "resets 2h5m" for mini mode.
+fn resets_compact(reset_at: &str) -> Option<String> {
+    let when = chrono::DateTime::parse_from_rfc3339(reset_at).ok()?;
+    let secs = when.timestamp() - chrono::Utc::now().timestamp();
+    if secs <= 0 {
+        return Some("resets now".into());
+    }
+    let (h, m) = (secs / 3600, (secs % 3600) / 60);
+    Some(if h > 0 {
+        format!("resets {h}h{m}m")
+    } else {
+        format!("resets {}m", m.max(1))
+    })
+}
+
 /// Live "Resets in 2h 5m" from an RFC3339 timestamp.
 fn resets_in(reset_at: &str) -> Option<String> {
     let when = chrono::DateTime::parse_from_rfc3339(reset_at).ok()?;
@@ -211,16 +262,20 @@ fn short_label(m: &Meter) -> String {
 
 // ---- the bar: thin rounded pill, fill on a track, no text inside ------------
 
-fn usage_bar(ui: &mut egui::Ui, width: f32, frac: f32) {
+fn usage_bar_c(ui: &mut egui::Ui, width: f32, frac: f32, fill_c: egui::Color32, track_c: egui::Color32) {
     let height = 9.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let radius = egui::Rounding::same(height * 0.5);
-    ui.painter().rect_filled(rect, radius, TRACK);
+    ui.painter().rect_filled(rect, radius, track_c);
     let w = rect.width() * frac.clamp(0.0, 1.0);
     if w > 1.0 {
         let fill = egui::Rect::from_min_size(rect.min, egui::vec2(w, height));
-        ui.painter().rect_filled(fill, radius, ACCENT);
+        ui.painter().rect_filled(fill, radius, fill_c);
     }
+}
+
+fn usage_bar(ui: &mut egui::Ui, width: f32, frac: f32) {
+    usage_bar_c(ui, width, frac, ACCENT, TRACK);
 }
 
 /// One full row: label (+ resets) | uniform bar | value, as a 3-column grid.
@@ -259,8 +314,9 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter) {
     });
 }
 
-/// One compact inline meter for mini mode.
-fn mini_meter(ui: &mut egui::Ui, m: &Meter) {
+/// One mini-mode div: top line = label + bar + value, secondary line = reset.
+fn mini_meter(ui: &mut egui::Ui, m: &Meter, text_c: egui::Color32, bar_c: egui::Color32) {
+    let sec = text_c.gamma_multiply(0.6);
     let val = if m.kind.as_deref() == Some("money") {
         match (m.curr, m.max) {
             (Some(c), Some(mx)) => format!("{}/{}", money(c), money(mx)),
@@ -269,9 +325,16 @@ fn mini_meter(ui: &mut egui::Ui, m: &Meter) {
     } else {
         m.percent.map(|p| format!("{:.0}%", p)).unwrap_or_default()
     };
-    ui.label(egui::RichText::new(short_label(m)).color(DIM).size(11.0));
-    usage_bar(ui, 44.0, frac_of(m));
-    ui.label(egui::RichText::new(val).color(BRIGHT).size(11.0));
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(short_label(m)).color(sec).size(11.0));
+            usage_bar_c(ui, 44.0, frac_of(m), bar_c, TRACK);
+            ui.label(egui::RichText::new(val).color(text_c).size(11.0));
+        });
+        if let Some(rs) = m.resets_at.as_deref().and_then(resets_compact) {
+            ui.label(egui::RichText::new(rs).color(sec).size(9.5));
+        }
+    });
 }
 
 // ---- app --------------------------------------------------------------------
@@ -365,7 +428,7 @@ impl UsageApp {
         if self.mini {
             ctx.send_viewport_cmd(V::Decorations(false));
             ctx.send_viewport_cmd(V::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-            ctx.send_viewport_cmd(V::InnerSize(egui::vec2(470.0, 38.0)));
+            ctx.send_viewport_cmd(V::InnerSize(egui::vec2(560.0, 58.0)));
         } else {
             ctx.send_viewport_cmd(V::Decorations(true));
             ctx.send_viewport_cmd(V::WindowLevel(egui::WindowLevel::Normal));
@@ -385,7 +448,8 @@ impl eframe::App for UsageApp {
         }
 
         let margin = if self.mini { 6.0 } else { 20.0 };
-        let frame = egui::Frame::central_panel(&ctx.style()).fill(BG).inner_margin(margin);
+        let fill = if self.mini { self.config.mini_bg } else { BG };
+        let frame = egui::Frame::central_panel(&ctx.style()).fill(fill).inner_margin(margin);
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             if self.mini {
                 self.mini_ui(ui);
@@ -413,16 +477,30 @@ impl UsageApp {
 
         let r = self.record.clone().unwrap_or_default();
         let display = self.display_meters(&r);
+        let text_c = self.config.mini_text;
+        let bar_c = self.config.mini_bar;
+        let sec = text_c.gamma_multiply(0.6);
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = 10.0;
             if display.is_empty() {
-                ui.label(egui::RichText::new("no usage data").color(DIM).size(11.0));
+                ui.label(egui::RichText::new("no usage data").color(sec).size(11.0));
             }
-            for m in &display {
-                mini_meter(ui, m);
+            for (i, m) in display.iter().enumerate() {
+                if i > 0 {
+                    ui.separator(); // vertical bar between divs
+                }
+                mini_meter(ui, m, text_c, bar_c);
+            }
+            // info div: when it was last checked
+            if let Some(ts) = &r.ts {
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(ago(ts)).color(text_c).size(11.0));
+                    ui.label(egui::RichText::new("checked").color(sec).size(9.5));
+                });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("✕").on_hover_text("exit mini (or double-click the strip)").clicked() {
+                if ui.small_button("×").on_hover_text("exit mini (or double-click the strip)").clicked() {
                     self.mini = false;
                 }
             });
@@ -518,6 +596,18 @@ impl UsageApp {
                 if ui.checkbox(&mut self.config.extra_when_no_usage, "Show extra usage when none detected").changed() {
                     let _ = save_config(&self.config);
                 }
+                ui.add_space(6.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("mini colors:").color(FAINT).size(11.0));
+                    let mut changed = false;
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bg).on_hover_text("background").changed();
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_bar).on_hover_text("bar").changed();
+                    changed |= ui.color_edit_button_srgba(&mut self.config.mini_text).on_hover_text("text").changed();
+                    if changed {
+                        let _ = save_config(&self.config);
+                    }
+                });
                 ui.add_space(6.0);
 
                 let full = ui.available_width();

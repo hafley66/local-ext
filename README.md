@@ -103,6 +103,14 @@ controls. It shows `$used / $limit` when money is present, otherwise `% used`,
 and has a **Config / details** pane (Edit → Save writes `config.conf`; restart
 to apply `port`/`out`).
 
+**Mini mode** — a borderless, always-on-top strip sized for a terminal status
+line: one div per meter (bar + value, with a `resets …` secondary line),
+vertical separators between them, and a `checked … ago` info div. Drag the strip
+to move it, double-click or `×` to exit. Background/bar/text colors are pickable
+in the Config pane and persist (`mini_bg` / `mini_bar` / `mini_text` in
+`config.conf`). The viewer's `updated …` line is relative for the first hour,
+then local clock time.
+
 ## Load the extension
 
 1. `chrome://extensions` → enable Developer mode → **Load unpacked** →
