@@ -143,7 +143,9 @@ fn handle(mut s: TcpStream, out: &Path) -> std::io::Result<()> {
     let head = String::from_utf8_lossy(&buf[..header_end]);
     let mut lines = head.lines();
     let req_line = lines.next().unwrap_or("");
-    let method = req_line.split_whitespace().next().unwrap_or("");
+    let mut req_parts = req_line.split_whitespace();
+    let method = req_parts.next().unwrap_or("");
+    let path = req_parts.next().unwrap_or("/");
 
     let mut content_len = 0usize;
     for line in lines {
@@ -158,6 +160,10 @@ fn handle(mut s: TcpStream, out: &Path) -> std::io::Result<()> {
         return respond(&mut s, 204, "No Content", "");
     }
     if method.eq_ignore_ascii_case("GET") {
+        if path.starts_with("/config") {
+            // config.conf as JSON, so the extension can treat it as the source of truth
+            return respond(&mut s, 200, "OK", &config_json());
+        }
         let body = fs::read_to_string(out).unwrap_or_else(|_| "[]".into());
         return respond(&mut s, 200, "OK", &body);
     }
@@ -182,6 +188,38 @@ fn handle(mut s: TcpStream, out: &Path) -> std::io::Result<()> {
     append_record(out, &record)?;
     eprintln!("appended {} bytes -> {}", record.len(), out.display());
     respond(&mut s, 200, "OK", "{\"ok\":true}")
+}
+
+fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            _ => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// config.conf serialized as a flat JSON object of string -> string.
+fn config_json() -> String {
+    let conf = read_conf();
+    let mut s = String::from("{");
+    for (i, (k, v)) in conf.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&json_str(k));
+        s.push(':');
+        s.push_str(&json_str(v));
+    }
+    s.push('}');
+    s
 }
 
 /// Keep the file as a valid JSON array by string-splicing, no JSON parser needed.

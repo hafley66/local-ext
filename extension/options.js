@@ -50,5 +50,15 @@ async function save() {
   setTimeout(() => ($("saved").textContent = ""), 1500);
 }
 
+async function reset() {
+  $("err").textContent = "";
+  await chrome.storage.local.set(DEFAULTS); // overwrite stored overrides with defaults
+  await chrome.runtime.sendMessage({ cmd: "rearm" });
+  await load();
+  $("saved").textContent = "reset to defaults";
+  setTimeout(() => ($("saved").textContent = ""), 1500);
+}
+
 $("save").addEventListener("click", save);
+$("reset").addEventListener("click", reset);
 load();

@@ -22,6 +22,7 @@ async function refresh() {
     return;
   }
   set("tick", `${new Date(s.ts).toLocaleTimeString()} (${s.step || "?"})`);
+  set("target", s.targetUrl || "—");
   set("taburl", s.tabUrl || "—");
   set("source", s.source || "—", s.source === "api" ? "ok" : "warn");
   set("api", s.apiPresent ? "yes" : "no", s.apiPresent ? "ok" : "warn");

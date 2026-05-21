@@ -83,9 +83,14 @@ paths. Extraction uses a plain key-walk, **not** `eval` (MV3 / page CSP forbid i
 
 `<home>` is `$HOME`, else `%USERPROFILE%` on Windows, else `.`. The server and
 viewer both read `config.conf` (server writes defaults on first run; env vars
-`LOCAL_EXT_PORT` / `LOCAL_EXT_OUT` override the server). The Chrome extension is
-sandboxed and can't read files, so it keeps its own copy of
-target/server/interval in `chrome.storage` — keep ports in sync by hand.
+`LOCAL_EXT_PORT` / `LOCAL_EXT_OUT` override the server).
+
+The Chrome extension can't read files, but it **pulls `config.conf` from the
+server** (`GET /config`) each tick and treats `target_url` / `interval` as the
+source of truth — so editing `config.conf` (or the viewer's Config pane → Save)
+propagates to the extension; no keeping things in sync by hand. `serverUrl` (and
+`meterPaths`) live in the extension's Options as the bootstrap. **Reset to
+defaults** is available in both the extension Options and the viewer Config pane.
 
 ## Run
 

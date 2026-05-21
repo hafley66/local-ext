@@ -227,8 +227,10 @@ fn resets_compact(reset_at: &str) -> Option<String> {
     if secs <= 0 {
         return Some("resets now".into());
     }
-    let (h, m) = (secs / 3600, (secs % 3600) / 60);
-    Some(if h > 0 {
+    let (d, h, m) = (secs / 86400, (secs % 86400) / 3600, (secs % 3600) / 60);
+    Some(if d > 0 {
+        format!("resets {d}d{h}h")
+    } else if h > 0 {
         format!("resets {h}h{m}m")
     } else {
         format!("resets {}m", m.max(1))
@@ -242,8 +244,10 @@ fn resets_in(reset_at: &str) -> Option<String> {
     if secs <= 0 {
         return Some("Resets now".into());
     }
-    let (h, m) = (secs / 3600, (secs % 3600) / 60);
-    Some(if h > 0 {
+    let (d, h, m) = (secs / 86400, (secs % 86400) / 3600, (secs % 3600) / 60);
+    Some(if d > 0 {
+        format!("Resets in {d}d {h}h")
+    } else if h > 0 {
         format!("Resets in {h}h {m}m")
     } else {
         format!("Resets in {}m", m.max(1))
@@ -692,6 +696,13 @@ impl UsageApp {
                         }
                     }
                     if ui.button("Reload data").clicked() {
+                        self.poll();
+                    }
+                    if ui.button("Defaults").on_hover_text("reset config.conf to defaults").clicked() {
+                        self.config = Config::default();
+                        let _ = save_config(&self.config);
+                        self.editing = false;
+                        self.status = "reset to defaults".into();
                         self.poll();
                     }
                 });

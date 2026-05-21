@@ -25,7 +25,25 @@ const LOG = (...a) => console.log("[local-ext]", ...a);
 
 async function getConfig() {
   const stored = await chrome.storage.local.get(DEFAULTS);
-  return { ...DEFAULTS, ...stored };
+  const cfg = { ...DEFAULTS, ...stored };
+  // The server's config.conf is the source of truth for URL/interval, so
+  // editing it (or the viewer's Config pane) updates the extension too — no
+  // stale chrome.storage. serverUrl stays the bootstrap to reach the server.
+  try {
+    const base = cfg.serverUrl.replace(/\/[^/]*$/, "/");
+    const resp = await fetch(base + "config", { cache: "no-store" });
+    if (resp.ok) {
+      const sc = await resp.json();
+      if (sc.target_url) cfg.targetUrl = sc.target_url;
+      if (sc.server_url) cfg.serverUrl = sc.server_url;
+      if (sc.interval_minutes) {
+        cfg.periodMinutes = Math.max(1, parseInt(sc.interval_minutes, 10) || cfg.periodMinutes);
+      }
+    }
+  } catch (_) {
+    /* server down -> stored/defaults */
+  }
+  return cfg;
 }
 
 async function setupAlarm() {
@@ -185,7 +203,7 @@ function waitForLoad(tabId, timeoutMs = 20000) {
 
 async function runOnce() {
   const cfg = await getConfig();
-  const diag = { ts: new Date().toISOString(), step: "start" };
+  const diag = { ts: new Date().toISOString(), step: "start", targetUrl: cfg.targetUrl };
   try {
     LOG("tick -> target", cfg.targetUrl, "server", cfg.serverUrl);
     const tab = await getTargetTab(cfg.targetUrl);
