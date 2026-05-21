@@ -1,0 +1,5 @@
+/server/target
+/viewer/target
+config.conf
+*.json
+!extension/manifest.json

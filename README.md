@@ -1,0 +1,141 @@
+# local-ext
+
+A Chrome (MV3) extension + two tiny Rust programs that snapshot Claude usage off
+`claude.ai/...#settings/usage` on an interval, because the page never persists
+the numbers itself.
+
+```
+local-ext/
+  extension/   load-unpacked Chrome extension (MV3)
+  server/      zero-dependency std-only HTTP sink (lib + bin)
+  viewer/      egui desktop app: mimics the usage bar, embeds the server
+```
+
+## Flow
+
+1. Service worker fires a `chrome.alarms` tick (default every 1 min).
+2. It reloads a dedicated background tab pointed at the target URL, sets the SPA
+   hash to the usage route, and waits for load.
+3. `inject_main.js` (MAIN world, `document_start`) has already wrapped `fetch` /
+   `XMLHttpRequest`, so any response from a URL containing `usage` is parsed and
+   stashed on a DOM attribute.
+4. An injected scraper reads that, plus the DOM, and resolves one record.
+5. The record is POSTed to the local server, which appends it to a JSON array.
+6. The egui viewer polls that file and draws the bar.
+
+## Where the numbers come from (priority order)
+
+1. **API** — the intercepted `usage` response, read via your configured
+   `meterPaths` (see below). The most stable source; produces a `meters` array
+   (a stacked bar per meter).
+2. **ARIA progressbar** — `[role=progressbar]` `aria-valuenow` / `aria-valuemax`.
+3. **Money row** — the tightest element holding 2 money values + a percent;
+   lower money = used, higher = limit.
+4. **Text** — the `"X% used"` label.
+
+When the API is present its `meters` drive the viewer. Otherwise the viewer
+falls back to a single bar from the summary fields. The record includes
+`source` (which path won) and the raw `api`, `bars`, and text `samples`, so you
+can see what fired and refine if a layout shifts.
+
+## meterPaths (you configure these, locally)
+
+This repo ships **no usage-API field names**. You teach the extension how to
+read its own usage response by setting `meterPaths` in the extension Options.
+Each entry maps lodash-style dot-paths in the response body to a meter:
+
+```json
+[
+  { "label": "Current session", "key": "5h", "kind": "percent",
+    "percent": "PATH.TO.percent", "resetsAt": "PATH.TO.reset_time" },
+  { "label": "Extra usage", "key": "$", "kind": "money",
+    "curr": "PATH.TO.used", "max": "PATH.TO.limit", "scale": 100,
+    "enabled": "PATH.TO.enabled_flag" }
+]
+```
+
+- `kind`: `"percent"` or `"money"` (money meters show `$used / $limit` and are
+  gated by the viewer's extra-usage toggles).
+- `scale`: divides numeric values (e.g. `100` for cent-scaled credits).
+- `percent` is used directly; if absent it's derived from `curr/max`.
+- `enabled`: if set and falsy, the meter is skipped.
+
+Find the real paths by inspecting the `api` blob saved in your data file (or
+devtools). They live in the extension's storage on your machine — not here.
+Extraction uses a plain key-walk, **not** `eval` (MV3 / page CSP forbid it).
+
+## Where config and data live
+
+| thing                | location                                       |
+|----------------------|------------------------------------------------|
+| **config** (shared)  | `~/.local/local-ext/config.conf` (`key=value`) |
+| **data**             | `~/.local/local-ext/claude_usage.json`         |
+| extension's own copy | `chrome.storage.local` (extension Options)     |
+
+`<home>` is `$HOME`, else `%USERPROFILE%` on Windows, else `.`. The server and
+viewer both read `config.conf` (server writes defaults on first run; env vars
+`LOCAL_EXT_PORT` / `LOCAL_EXT_OUT` override the server). The Chrome extension is
+sandboxed and can't read files, so it keeps its own copy of
+target/server/interval in `chrome.storage` — keep ports in sync by hand.
+
+## Run
+
+The viewer **embeds the server on a background thread**, so one command does both:
+
+```sh
+cd viewer && cargo run     # GUI + server together
+```
+
+Or run the server headless on its own:
+
+```sh
+cd server && cargo run                 # 127.0.0.1:7777
+LOCAL_EXT_PORT=8080 cargo run          # env overrides config.conf
+cargo run -- ~/somewhere/usage.json    # path as argv[1]
+```
+
+If both run, whichever binds the port first wins; the other logs and bows out.
+`GET http://localhost:7777/` returns the file; `POST` appends. The file stays a
+valid JSON array, one element per scrape.
+
+The viewer is a native, resizable window with the OS's own min/maximize/close
+controls. It shows `$used / $limit` when money is present, otherwise `% used`,
+and has a **Config / details** pane (Edit → Save writes `config.conf`; restart
+to apply `port`/`out`).
+
+## Load the extension
+
+1. `chrome://extensions` → enable Developer mode → **Load unpacked** →
+   select `extension/`.
+2. Open **Options** to set target URL, local server URL, interval.
+3. The popup shows the last scrape and POST status, with a **Scrape now** button.
+
+A background tab to claude.ai is created on the first tick. Minimize the window;
+leave that tab alone (the SW reloads it each interval).
+
+## Record shape
+
+```json
+{
+  "ts": "2026-01-01T12:00:00.000Z",
+  "url": "https://claude.ai/new#settings/usage",
+  "percent": 35,
+  "curr": 15,
+  "max": 50,
+  "meters": [
+    { "key": "5h", "label": "Current session", "kind": "percent",
+      "percent": 35, "resetsAt": "2026-01-01T16:00:00+00:00" },
+    { "key": "7d", "label": "Weekly limit", "kind": "percent",
+      "percent": 60, "resetsAt": "2026-01-02T00:00:00+00:00" },
+    { "key": "$", "label": "Extra usage", "kind": "money",
+      "percent": 30, "curr": 15, "max": 50, "currency": "USD" }
+  ],
+  "plan": "Pro",
+  "source": "api",
+  "api": { "url": ".../usage", "ts": 0, "data": { "...": "raw response" } },
+  "samples": []
+}
+```
+
+`percent`/`curr`/`max` are a flat summary (for the popup and the no-API
+fallback); `meters` is the full per-bar breakdown the viewer renders.

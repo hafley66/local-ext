@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Claude Usage Scraper",
+  "version": "0.1.0",
+  "description": "Refresh a claude.ai usage tab on an interval, scrape percents and money, POST to a local server.",
+  "permissions": ["alarms", "tabs", "scripting", "storage"],
+  "host_permissions": [
+    "https://claude.ai/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://claude.ai/*", "https://*.claude.ai/*"],
+      "js": ["inject_main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "action": { "default_popup": "popup.html", "default_title": "Claude Usage Scraper" },
+  "options_page": "options.html"
+}

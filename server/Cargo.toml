@@ -1,0 +1,14 @@
+[package]
+name = "local-ext-server"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "local_ext_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "local-ext-server"
+path = "src/main.rs"
+
+[dependencies]
