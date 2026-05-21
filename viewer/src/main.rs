@@ -497,26 +497,43 @@ impl UsageApp {
         let track_c = self.config.mini_track;
         let sec = text_c.gamma_multiply(0.6);
         ui.horizontal(|ui| {
-            // Never wrap in the strip — labels extend on one line instead.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.spacing_mut().item_spacing.x = 10.0;
-            if display.is_empty() {
-                ui.label(egui::RichText::new("no usage data").color(sec).size(11.0));
-            }
-            for (i, m) in display.iter().enumerate() {
-                if i > 0 {
-                    ui.separator(); // vertical bar between divs
-                }
-                mini_meter(ui, m, text_c, bar_c, track_c);
-            }
-            // info div: when it was last checked
-            if let Some(ts) = &r.ts {
-                ui.separator();
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(ago(ts)).color(text_c).size(11.0));
-                    ui.label(egui::RichText::new("checked").color(sec).size(9.5));
+
+            // Reserve the exit button on the right; meters scroll in what's left.
+            let btn_w = 26.0;
+            let content_w = (ui.available_width() - btn_w - 10.0).max(40.0);
+
+            egui::ScrollArea::horizontal()
+                .drag_to_scroll(false) // keep drag for moving the window; scroll via wheel/trackpad
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .auto_shrink([false, false])
+                .max_width(content_w)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if display.is_empty() {
+                            ui.label(egui::RichText::new("no usage data").color(sec).size(11.0));
+                        }
+                        for (i, m) in display.iter().enumerate() {
+                            if i > 0 {
+                                ui.separator(); // vertical bar between divs
+                            }
+                            mini_meter(ui, m, text_c, bar_c, track_c);
+                        }
+                        // info div: when it was last checked
+                        if let Some(ts) = &r.ts {
+                            ui.separator();
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(ago(ts)).color(text_c).size(11.0));
+                                ui.label(egui::RichText::new("checked").color(sec).size(9.5));
+                            });
+                        }
+                    });
                 });
-            }
+
+            // exit button: pinned to the right, outside the scroll area, always visible
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("×").on_hover_text("exit mini (or double-click the strip)").clicked() {
                     self.mini = false;
