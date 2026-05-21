@@ -13,15 +13,21 @@ local-ext/
 
 ## Flow
 
-1. Service worker fires a `chrome.alarms` tick (default every 1 min).
-2. It reloads a dedicated background tab pointed at the target URL, sets the SPA
-   hash to the usage route, and waits for load.
-3. `inject_main.js` (MAIN world, `document_start`) has already wrapped `fetch` /
-   `XMLHttpRequest`, so any response from a URL containing `usage` is parsed and
-   stashed on a DOM attribute.
-4. An injected scraper reads that, plus the DOM, and resolves one record.
-5. The record is POSTed to the local server, which appends it to a JSON array.
-6. The egui viewer polls that file and draws the bar.
+`inject_main.js` (MAIN world, `document_start`) wraps `fetch` / `XMLHttpRequest`
+on **every** claude.ai tab, so any response from a URL containing `usage` is
+captured wherever it fires. There are two ways a record reaches the server:
+
+**Passive (any tab, no specific page):** the capture is `postMessage`'d to
+`relay.js` (isolated world), which forwards it to the service worker; the worker
+parses it via `meterPaths` and POSTs a record. So just having claude.ai open and
+the app fetching usage is enough.
+
+**Driven (guaranteed freshness):** a `chrome.alarms` tick (default 1 min) reloads
+a dedicated background tab at the target URL to force a fresh usage fetch, then an
+injected scraper reads the captured JSON (plus the DOM as fallback) and POSTs.
+
+Either way the server appends the record to a JSON array and the egui viewer
+polls that file and draws the bars.
 
 ## Where the numbers come from (priority order)
 

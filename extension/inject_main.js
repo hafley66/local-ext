@@ -7,12 +7,15 @@
 
 (function () {
   function stash(url, data) {
+    const payload = { url: String(url), ts: Date.now(), data };
     try {
-      document.documentElement.setAttribute(
-        "data-le-usage",
-        JSON.stringify({ url: String(url), ts: Date.now(), data })
-      );
+      document.documentElement.setAttribute("data-le-usage", JSON.stringify(payload));
     } catch (_) { /* circular / too big — ignore */ }
+    // Push to the isolated-world relay so the service worker can save it even
+    // when this isn't the tab the worker drives.
+    try {
+      window.postMessage({ source: "le-usage", ...payload }, "*");
+    } catch (_) { /* not cloneable — ignore */ }
   }
 
   const isUsage = (url) => typeof url === "string" && /usage/i.test(url);

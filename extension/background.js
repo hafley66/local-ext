@@ -58,7 +58,93 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     setupAlarm().then(() => sendResponse({ ok: true }));
     return true;
   }
+  // Pushed by relay.js from any claude.ai tab the moment a usage response lands.
+  if (msg && msg.cmd === "usageCaptured") {
+    handleCapture(msg.data, msg.url).catch((e) => LOG("capture error", e));
+    return false; // fire-and-forget
+  }
 });
+
+// --- passive capture: save usage seen on ANY tab, no driven tab needed -------
+// Background-side copy of the extractor (the injected scraper has its own copy;
+// injected code can't reference module scope).
+function apiGetByPath(obj, path) {
+  if (obj == null || !path) return undefined;
+  let cur = obj;
+  for (const part of String(path).split(".")) {
+    if (cur == null) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function apiMeters(data, paths) {
+  if (data == null || !Array.isArray(paths) || !paths.length) return null;
+  const meters = [];
+  for (const p of paths) {
+    if (p.enabled && !apiGetByPath(data, p.enabled)) continue;
+    const scale = typeof p.scale === "number" && p.scale !== 0 ? p.scale : 1;
+    const m = { key: p.key || null, label: p.label || "", kind: p.kind === "money" ? "money" : "percent" };
+    const pv = p.percent ? apiGetByPath(data, p.percent) : undefined;
+    const cv = p.curr ? apiGetByPath(data, p.curr) : undefined;
+    const mv = p.max ? apiGetByPath(data, p.max) : undefined;
+    const rv = p.resetsAt ? apiGetByPath(data, p.resetsAt) : undefined;
+    if (typeof pv === "number") m.percent = Math.round(pv * 10) / 10;
+    if (typeof cv === "number") m.curr = cv / scale;
+    if (typeof mv === "number") m.max = mv / scale;
+    if (rv) m.resetsAt = rv;
+    if (m.percent == null && m.curr != null && m.max > 0) {
+      m.percent = Math.round((m.curr / m.max) * 1000) / 10;
+    }
+    if (m.percent != null || m.curr != null) meters.push(m);
+  }
+  return meters.length ? meters : null;
+}
+
+let lastCaptureMs = 0;
+async function handleCapture(data, url) {
+  const now = Date.now();
+  if (now - lastCaptureMs < 5000) return; // throttle bursts of identical fetches
+  const cfg = await getConfig();
+  const meters = apiMeters(data, cfg.meterPaths);
+  if (!meters) return; // not a usage payload our paths understand
+  lastCaptureMs = now;
+
+  const money = meters.find((m) => m.kind === "money");
+  let percent = meters[0] ? meters[0].percent : null;
+  let curr = null, max = null;
+  if (money) {
+    curr = money.curr;
+    max = money.max;
+    if (percent == null) percent = money.percent;
+  }
+  const record = {
+    ts: new Date().toISOString(),
+    url: url || null,
+    percent, curr, max,
+    meters,
+    source: "api-passive",
+    api: { url: url || null, ts: now, data },
+  };
+  await chrome.storage.local.set({ lastResult: record });
+  try {
+    const resp = await fetch(cfg.serverUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(record),
+    });
+    await chrome.storage.local.set({
+      lastStatus: {
+        ts: record.ts, step: "done", source: "api-passive", apiPresent: true,
+        metersCount: meters.length, percent, curr, max,
+        postOk: resp.ok, postCode: resp.status, ok: resp.ok,
+      },
+    });
+    LOG("passive capture POST", resp.status, "meters", meters.length);
+  } catch (e) {
+    LOG("passive POST error", e);
+  }
+}
 
 async function getTargetTab(targetUrl) {
   const origin = new URL(targetUrl).origin + "/*";
