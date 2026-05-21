@@ -6,9 +6,18 @@ const DEFAULTS = {
   targetUrl: "https://claude.ai/new#settings/usage",
   serverUrl: "http://localhost:7777/usage",
   periodMinutes: 1,
-  // How to read meters out of the intercepted API JSON. Empty by default — set
-  // your own dot-paths in the extension Options. See README "meterPaths".
-  meterPaths: [],
+  // How to read meters out of the intercepted usage API (lodash dot-paths into
+  // the response body). Defaults match the current claude.ai usage response;
+  // override in the extension Options if the shape changes.
+  meterPaths: [
+    { label: "Current session", key: "5h", kind: "percent",
+      percent: "five_hour.utilization", resetsAt: "five_hour.resets_at" },
+    { label: "Weekly limit", key: "7d", kind: "percent",
+      percent: "seven_day.utilization", resetsAt: "seven_day.resets_at" },
+    { label: "Extra usage", key: "$", kind: "money",
+      curr: "extra_usage.used_credits", max: "extra_usage.monthly_limit",
+      percent: "extra_usage.utilization", scale: 100, enabled: "extra_usage.is_enabled" },
+  ],
 };
 
 // Inspect these via chrome://extensions -> this extension -> "service worker".

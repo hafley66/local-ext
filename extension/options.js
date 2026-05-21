@@ -2,7 +2,15 @@ const DEFAULTS = {
   targetUrl: "https://claude.ai/new#settings/usage",
   serverUrl: "http://localhost:7777/usage",
   periodMinutes: 1,
-  meterPaths: [],
+  meterPaths: [
+    { label: "Current session", key: "5h", kind: "percent",
+      percent: "five_hour.utilization", resetsAt: "five_hour.resets_at" },
+    { label: "Weekly limit", key: "7d", kind: "percent",
+      percent: "seven_day.utilization", resetsAt: "seven_day.resets_at" },
+    { label: "Extra usage", key: "$", kind: "money",
+      curr: "extra_usage.used_credits", max: "extra_usage.monthly_limit",
+      percent: "extra_usage.utilization", scale: 100, enabled: "extra_usage.is_enabled" },
+  ],
 };
 
 const $ = (id) => document.getElementById(id);

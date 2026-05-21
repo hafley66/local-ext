@@ -38,19 +38,23 @@ falls back to a single bar from the summary fields. The record includes
 `source` (which path won) and the raw `api`, `bars`, and text `samples`, so you
 can see what fired and refine if a layout shifts.
 
-## meterPaths (you configure these, locally)
+## meterPaths (configurable, with sane defaults)
 
-This repo ships **no usage-API field names**. You teach the extension how to
-read its own usage response by setting `meterPaths` in the extension Options.
-Each entry maps lodash-style dot-paths in the response body to a meter:
+The extension reads meters out of the intercepted usage response via
+`meterPaths` — lodash-style dot-paths into the response body. It **ships with
+defaults** for the current claude.ai usage API, so it works out of the box;
+override them in the extension Options if the shape changes:
 
 ```json
 [
   { "label": "Current session", "key": "5h", "kind": "percent",
-    "percent": "PATH.TO.percent", "resetsAt": "PATH.TO.reset_time" },
+    "percent": "five_hour.utilization", "resetsAt": "five_hour.resets_at" },
+  { "label": "Weekly limit", "key": "7d", "kind": "percent",
+    "percent": "seven_day.utilization", "resetsAt": "seven_day.resets_at" },
   { "label": "Extra usage", "key": "$", "kind": "money",
-    "curr": "PATH.TO.used", "max": "PATH.TO.limit", "scale": 100,
-    "enabled": "PATH.TO.enabled_flag" }
+    "curr": "extra_usage.used_credits", "max": "extra_usage.monthly_limit",
+    "percent": "extra_usage.utilization", "scale": 100,
+    "enabled": "extra_usage.is_enabled" }
 ]
 ```
 
@@ -60,9 +64,8 @@ Each entry maps lodash-style dot-paths in the response body to a meter:
 - `percent` is used directly; if absent it's derived from `curr/max`.
 - `enabled`: if set and falsy, the meter is skipped.
 
-Find the real paths by inspecting the `api` blob saved in your data file (or
-devtools). They live in the extension's storage on your machine — not here.
-Extraction uses a plain key-walk, **not** `eval` (MV3 / page CSP forbid it).
+Inspect the raw `api` blob saved in your data file (or devtools) to adjust the
+paths. Extraction uses a plain key-walk, **not** `eval` (MV3 / page CSP forbid it).
 
 ## Where config and data live
 
