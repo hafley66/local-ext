@@ -193,9 +193,17 @@ async function runOnce() {
 
     const t = await chrome.tabs.get(tab.id);
     const sameBase = t.url && t.url.split("#")[0] === cfg.targetUrl.split("#")[0];
-    if (sameBase) {
+    if (t.url === cfg.targetUrl) {
+      // already exactly on target -> just refresh for fresh data
+      await chrome.tabs.reload(tab.id, { bypassCache: true });
+    } else if (sameBase) {
+      // only the hash/route changed: set the new URL, then force a real reload
+      // (a hash-only update wouldn't reload the document, and a plain reload
+      // would keep the tab's OLD hash)
+      await chrome.tabs.update(tab.id, { url: cfg.targetUrl });
       await chrome.tabs.reload(tab.id, { bypassCache: true });
     } else {
+      // different page entirely -> navigate there
       await chrome.tabs.update(tab.id, { url: cfg.targetUrl });
     }
     diag.loadComplete = await waitForLoad(tab.id);
